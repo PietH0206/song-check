@@ -641,8 +641,10 @@ const plCount = p => { const x = p.items || p.tracks; return x && typeof x.total
 const albImg = a => { const im = a.images && (a.images[1] || a.images[0]); return im ? `<img src="${esc(im.url)}" alt="" loading="lazy">` : '<div class="ph"></div>'; };
 
 function trackRowsHtml(list){
-  shownTracks = list;
-  return list.map((t, i) => {
+  // Reihenfolge: fehlt & noch nicht hinzugefügt → unsicher → schon auf dem PC → schon in der Playlist
+  const rank = t => { if(plUris.has(t.uri)) return 3; const m = findMatch(t); return !m ? 0 : m.level === 'have' ? 2 : 1; };
+  shownTracks = list.map((t, i) => ({t, i, r: rank(t)})).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.t);
+  return shownTracks.map((t, i) => {
     const m = findMatch(t), inPl = plUris.has(t.uri);
     const yr = t.album && t.album.release_date ? t.album.release_date.slice(0,4) : '';
     return `<div class="trk ${m && m.level === 'have' ? 'have' : ''}">${trackThumb(t)}
