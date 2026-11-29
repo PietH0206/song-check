@@ -187,6 +187,7 @@ let playlists = [];
 let curPl = LS.get('pl', null);   // {id, name}
 let plTracks = [];
 let plUris = new Set();
+let plKeys = new Set();     // Titel+Interpret der Songs in der Ziel-Playlist (erkennt auch andere Spotify-Ausgaben desselben Songs)
 let plFilter = 'all';
 let searchState = {q:'', type:'track', items:[], offset:0, total:0, loading:false};
 let view = null;           // geöffnetes Album / geöffnete Playlist
@@ -466,7 +467,7 @@ async function api(path, opts = {}){
   }
   return j;
 }
-function logout(){ LS.del('tok'); me = null; playlists = []; plTracks = []; plUris = new Set(); logoutUi(); }
+function logout(){ LS.del('tok'); me = null; playlists = []; plTracks = []; plUris = new Set(); plKeys = new Set(); logoutUi(); }
 function logoutUi(){ me = null; renderUser(); renderSearchArea(); renderPlaylist(); }
 
 /* ===================== Playlists ===================== */
@@ -488,14 +489,14 @@ async function loadPlaylists(){
   if(curPl) loadPlaylistTracks();
 }
 async function loadPlaylistTracks(){
-  plTracks = []; plUris = new Set();
+  plTracks = []; plUris = new Set(); plKeys = new Set();
   if(!curPl){ renderPlaylist(); return; }
   renderPlaylist(true);
   try{
     let url = `/playlists/${curPl.id}/items?limit=50`;
     while(url){
       const j = await api(url);
-      for(const it of j.items){ const t = it.item || it.track; if(t && t.type === 'track' && t.uri){ plTracks.push(t); plUris.add(t.uri); } }
+      for(const it of j.items){ const t = it.item || it.track; if(t && t.type === 'track' && t.uri){ plTracks.push(t); markAdded(t); } }
       url = j.next;
     }
   }catch(e){ toast(e.message); }
@@ -507,17 +508,14 @@ async function createPlaylist(){
   try{
     const p = await api('/me/playlists', { method:'POST', body: JSON.stringify({ name, public:false, description:'Erstellt mit Song-Check' }) });
     playlists.unshift(p); allPlaylists.unshift(p); curPl = {id:p.id, name:p.name}; LS.set('pl', curPl);
-    plTracks = []; plUris = new Set(); renderPlaylist(); renderTarget(); renderSearchResults();
+    plTracks = []; plUris = new Set(); plKeys = new Set(); renderPlaylist(); renderTarget(); renderSearchResults();
     toast('Playlist „' + name + '“ angelegt – neue Songs kommen jetzt dort hinein');
   }catch(e){ toast(e.message); }
 }
 
 async function addTrack(track, btn){
   if(!curPl){ needTarget(); return; }
-  if(plUris.has(track.uri)){
-    const ok = await modal('Schon in der Playlist', `<div class="mtrk">${trackThumb(track)}<div><b>${esc(track.name)}</b><div class="mut small">${esc(artistsOf(track))}</div></div></div>Dieses Lied steht schon in „${esc(curPl.name)}“.`, [{t:'Abbrechen', v:false}, {t:'Nochmal hinzufügen', v:true}]);
-    if(!ok) return;
-  }
+  if(inTarget(track)){ toast('Schon in „' + curPl.name + '“ – zählt als hinzugefügt'); return; }
   const m = findMatch(track);
   if(m && LS.get('askHave', true)){
     const head = m.level === 'have' ? 'Hast du schon!' : m.level === 'version' ? 'Andere Version schon auf dem PC' : 'Vielleicht schon auf dem PC';
@@ -530,11 +528,16 @@ async function addTrack(track, btn){
   if(btn){ btn.disabled = true; btn.textContent = '…'; }
   try{
     await api(`/playlists/${curPl.id}/items`, { method:'POST', body: JSON.stringify({ uris:[track.uri] }) });
-    plTracks.push(track); plUris.add(track.uri);
+    plTracks.push(track); markAdded(track);
     toast(m ? (m.level === 'have' ? 'Hinzugefügt – hast du schon auf dem PC' : 'Hinzugefügt – evtl. schon auf dem PC') : 'Hinzugefügt – neu, noch nicht auf dem PC');
   }catch(e){ toast(e.message); }
   renderPlaylist(); renderSearchResults();
 }
+
+/* Zählt ein Song als schon in der Ziel-Playlist? (gleiche Spotify-ID oder gleicher Titel + Interpret + Version) */
+const songKey = t => baseTitle(t.name) + '|' + norm(((t.artists || [])[0] || {}).name) + '|' + versionTags(t.name);
+function markAdded(t){ plUris.add(t.uri); plKeys.add(songKey(t)); }
+function inTarget(t){ return plUris.has(t.uri) || plKeys.has(songKey(t)); }
 
 /* ===================== Suche ===================== */
 async function search(q, more){
@@ -578,7 +581,7 @@ async function openCollection(c){
 
 async function addMissing(){
   if(!curPl){ needTarget(); return; }
-  const list = view.tracks.filter(t => !findMatch(t) && !plUris.has(t.uri));
+  const list = view.tracks.filter(t => !findMatch(t) && !inTarget(t));
   const uris = [...new Set(list.map(t => t.uri))];
   if(!uris.length){ toast('Nichts zu tun – du hast alle schon oder sie sind schon in der Playlist'); return; }
   const ok = await modal('Fehlende hinzufügen?', `<b>${uris.length}</b> Songs, die du noch nicht auf dem PC hast, kommen in „${esc(curPl.name)}“. Songs, die schon in der Playlist stehen, werden übersprungen.`, [{t:'Abbrechen', v:false}, {t:'Hinzufügen', v:true, pri:true}]);
@@ -588,7 +591,7 @@ async function addMissing(){
       await api(`/playlists/${curPl.id}/items`, { method:'POST', body: JSON.stringify({ uris: uris.slice(i, i+100) }) });
     }
     const seen = new Set();
-    list.forEach(t => { if(!seen.has(t.uri)){ seen.add(t.uri); plTracks.push(t); plUris.add(t.uri); } });
+    list.forEach(t => { if(!seen.has(t.uri)){ seen.add(t.uri); plTracks.push(t); markAdded(t); } });
     toast(uris.length + ' Songs hinzugefügt');
   }catch(e){ toast(e.message); }
   renderPlaylist(); renderSearchResults();
@@ -717,15 +720,15 @@ const albImg = a => { const im = a.images && (a.images[1] || a.images[0]); retur
 
 function trackRowsHtml(list){
   // Reihenfolge: fehlt & noch nicht hinzugefügt → unsicher → schon auf dem PC → schon in der Playlist
-  const rank = t => { if(plUris.has(t.uri)) return 3; const m = findMatch(t); return !m ? 0 : m.level === 'have' ? 2 : 1; };
+  const rank = t => { if(inTarget(t)) return 3; const m = findMatch(t); return !m ? 0 : m.level === 'have' ? 2 : 1; };
   shownTracks = list.map((t, i) => ({t, i, r: rank(t)})).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.t);
   return shownTracks.map((t, i) => {
-    const m = findMatch(t), inPl = plUris.has(t.uri);
+    const m = findMatch(t), inPl = inTarget(t);
     const yr = t.album && t.album.release_date ? t.album.release_date.slice(0,4) : '';
     return `<div class="trk ${m && m.level === 'have' ? 'have' : ''}">${trackThumb(t)}
       <div style="min-width:0"><div class="t">${esc(t.name)}</div><div class="a">${esc(artistsOf(t))}${t.album && t.album.name ? ' · ' + esc(t.album.name) : ''}${yr ? ' · ' + yr : ''} · ${dur(t.duration_ms)}</div>
-      <div style="margin-top:4px">${badgeHtml(m)}${inPl ? ' <span class="badge b-in">In der Playlist</span>' : ''}</div>${fileLine(m)}</div>
-      <div class="r">${playBtn(t)}${inPl ? `<button class="btn sm" data-i="${i}">✓ In der Playlist</button>`
+      <div style="margin-top:4px">${badgeHtml(m)}${inPl ? ' <span class="badge b-in">Schon hinzugefügt</span>' : ''}</div>${fileLine(m)}</div>
+      <div class="r">${playBtn(t)}${inPl ? `<button class="btn sm" disabled>✓ Hinzugefügt</button>`
         : m ? `<button class="btn sm soft" data-i="${i}">Trotzdem hinzufügen</button>`
         : `<button class="btn sm pri" data-i="${i}">Zu Playlist hinzufügen</button>`}</div></div>`;
   }).join('');
@@ -806,10 +809,10 @@ function renderCollection(box){
     const rows = v.tracks.map(t => ({t, m: findMatch(t)}));
     const have = rows.filter(r => r.m && r.m.level === 'have').length;
     const maybe = rows.filter(r => r.m && r.m.level !== 'have').length;
-    const miss = rows.length - have - maybe;
-    const addable = v.tracks.filter(t => !findMatch(t) && !plUris.has(t.uri)).length;
+    const added = v.tracks.filter(t => inTarget(t)).length;
+    const addable = v.tracks.filter(t => !findMatch(t) && !inTarget(t)).length;
     if(rows.length){
-      html += `<div class="row small" style="margin:10px 0 2px"><div><b>${rows.length}</b> Songs · <span style="color:var(--grn)">${have} auf dem PC</span> · <span style="color:var(--amb)">${maybe} unsicher</span> · ${miss} fehlen</div><div class="sp"></div>
+      html += `<div class="row small" style="margin:10px 0 2px"><div><b>${rows.length}</b> Songs · <span style="color:var(--grn)">${have} auf dem PC</span> · <span style="color:var(--amb)">${maybe} unsicher</span> · <span style="color:var(--blu)">${added} schon hinzugefügt</span> · ${addable} fehlen noch</div><div class="sp"></div>
         <button class="btn sm pri" id="addMiss" ${(addable || !curPl) && !v.loading ? '' : 'disabled'}>Alle fehlenden zu Playlist hinzufügen (${addable})</button></div>
         <div class="sumbar"><div class="g" style="width:${have/rows.length*100}%"></div><div class="y" style="width:${maybe/rows.length*100}%"></div></div>`;
     }
