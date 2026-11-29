@@ -95,6 +95,11 @@ a{color:var(--grn)}
 .grp{font-size:11.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut);margin:14px 4px 2px}
 .stabs{margin:10px 0 2px}
 a.btn{text-decoration:none;display:inline-block}
+.target{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;transition:.2s}
+.target.need{border-color:var(--amb);box-shadow:0 0 0 3px #f3b53f1a}
+.target .lbl{font-size:12.5px;color:var(--mut);white-space:nowrap}
+.target select.inp{background:var(--card);min-width:180px}
+.btn.soft{background:transparent;color:var(--mut)}
 @media(max-width:900px){main{grid-template-columns:1fr}.scroll{max-height:none}}
 </style>
 </head>
@@ -142,7 +147,7 @@ a.btn{text-decoration:none;display:inline-block}
     </section>
 
     <section class="card" id="plCard">
-      <h2>Playlist</h2>
+      <h2>Inhalt der Ziel-Playlist</h2>
       <div id="plArea"></div>
     </section>
   </div>
@@ -496,13 +501,13 @@ async function createPlaylist(){
   try{
     const p = await api('/me/playlists', { method:'POST', body: JSON.stringify({ name, public:false, description:'Erstellt mit Song-Check' }) });
     playlists.unshift(p); allPlaylists.unshift(p); curPl = {id:p.id, name:p.name}; LS.set('pl', curPl);
-    plTracks = []; plUris = new Set(); renderPlaylist(); renderSearchResults();
-    toast('Playlist „' + name + '“ angelegt');
+    plTracks = []; plUris = new Set(); renderPlaylist(); renderTarget(); renderSearchResults();
+    toast('Playlist „' + name + '“ angelegt – neue Songs kommen jetzt dort hinein');
   }catch(e){ toast(e.message); }
 }
 
 async function addTrack(track, btn){
-  if(!curPl){ toast('Wähle zuerst rechts eine Playlist aus'); return; }
+  if(!curPl){ needTarget(); return; }
   if(plUris.has(track.uri)){
     const ok = await modal('Schon in der Playlist', `<div class="mtrk">${trackThumb(track)}<div><b>${esc(track.name)}</b><div class="mut small">${esc(artistsOf(track))}</div></div></div>Dieses Lied steht schon in „${esc(curPl.name)}“.`, [{t:'Abbrechen', v:false}, {t:'Nochmal hinzufügen', v:true}]);
     if(!ok) return;
@@ -566,7 +571,7 @@ async function openCollection(c){
 }
 
 async function addMissing(){
-  if(!curPl){ toast('Wähle zuerst rechts eine Playlist aus'); return; }
+  if(!curPl){ needTarget(); return; }
   const list = view.tracks.filter(t => !findMatch(t) && !plUris.has(t.uri));
   const uris = [...new Set(list.map(t => t.uri))];
   if(!uris.length){ toast('Nichts zu tun – du hast alle schon oder sie sind schon in der Playlist'); return; }
@@ -600,7 +605,7 @@ function renderSearchArea(){
     $('#plHint').textContent = '';
     return;
   }
-  $('#searchArea').innerHTML = `<div class="row"><input class="inp" id="q" autocomplete="off"></div>
+  $('#searchArea').innerHTML = `<div class="target" id="target"></div><div class="row"><input class="inp" id="q" autocomplete="off"></div>
     <div class="tabs stabs" id="stabs">${TYPES.map(([k,l]) => `<button class="tab" data-t="${k}">${l}</button>`).join('')}</div>
     <div class="list" id="results" style="margin-top:4px"></div>`;
   let tm;
@@ -608,7 +613,27 @@ function renderSearchArea(){
   $('#q').addEventListener('input', e => { clearTimeout(tm); tm = setTimeout(() => search(e.target.value), 350); });
   $('#q').addEventListener('keydown', e => { if(e.key === 'Enter'){ clearTimeout(tm); search(e.target.value); } });
   $('#stabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { searchState.type = b.dataset.t; search($('#q').value); });
+  renderTarget();
   renderSearchResults();
+}
+
+function renderTarget(){
+  const el = $('#target'); if(!el) return;
+  const opts = playlists.map(p => `<option value="${esc(p.id)}" ${curPl && curPl.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  el.classList.toggle('need', !curPl);
+  el.innerHTML = `<span class="lbl">Neue Songs kommen in:</span><select class="inp" id="tgtSel"><option value="">– Ziel-Playlist wählen –</option>${opts}</select><button class="btn sm" id="tgtNew">+ Neu</button><button class="btn sm icon ghost" id="tgtReload" title="Playlists neu laden" style="width:32px;height:32px">↻</button>`;
+  $('#tgtSel').onchange = e => selectTarget(e.target.value);
+  $('#tgtNew').onclick = createPlaylist;
+  $('#tgtReload').onclick = () => loadPlaylists();
+}
+function selectTarget(id){
+  const p = playlists.find(x => x.id === id);
+  curPl = p ? {id:p.id, name:p.name} : null; LS.set('pl', curPl); plFilter = 'all';
+  loadPlaylistTracks(); renderTarget(); renderSearchResults();
+}
+function needTarget(){
+  toast('Wähle oben zuerst die Ziel-Playlist aus');
+  const t = $('#target'); if(t){ t.scrollIntoView({behavior:'smooth', block:'center'}); const sel = $('#tgtSel'); if(sel) sel.focus(); }
 }
 
 const plImg = p => { const im = p.images && p.images.length ? (p.images[p.images.length-1] || p.images[0]) : null; return im ? `<img src="${esc(im.url)}" alt="" loading="lazy">` : '<div class="ph"></div>'; };
@@ -623,7 +648,9 @@ function trackRowsHtml(list){
     return `<div class="trk ${m && m.level === 'have' ? 'have' : ''}">${trackThumb(t)}
       <div style="min-width:0"><div class="t">${esc(t.name)}</div><div class="a">${esc(artistsOf(t))}${t.album && t.album.name ? ' · ' + esc(t.album.name) : ''}${yr ? ' · ' + yr : ''} · ${dur(t.duration_ms)}</div>
       <div style="margin-top:4px">${badgeHtml(m)}${inPl ? ' <span class="badge b-in">In der Playlist</span>' : ''}</div>${fileLine(m)}</div>
-      <div class="r"><button class="btn sm ${inPl ? '' : 'pri'}" data-i="${i}">${inPl ? '✓ Drin' : '+ Hinzufügen'}</button></div></div>`;
+      <div class="r">${inPl ? `<button class="btn sm" data-i="${i}">✓ In der Playlist</button>`
+        : m ? `<button class="btn sm soft" data-i="${i}">Trotzdem hinzufügen</button>`
+        : `<button class="btn sm pri" data-i="${i}">Zu Playlist hinzufügen</button>`}</div></div>`;
   }).join('');
 }
 function bindTrackButtons(box){ box.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => addTrack(shownTracks[+b.dataset.i], b)); }
@@ -636,7 +663,7 @@ function playlistRow(p, key){
 
 function renderSearchResults(){
   const box = $('#results'); if(!box) return;
-  $('#plHint').textContent = curPl ? '→ fügt hinzu zu „' + curPl.name + '“' : '';
+  $('#plHint').textContent = '';
   const s = searchState;
   const tabs = $('#stabs');
   if(tabs) tabs.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.t === s.type));
@@ -692,7 +719,7 @@ function renderCollection(box){
     if(v.error.status === 403 && v.kind === 'playlist'){
       html += `<div class="hint"><b>Diese Playlist gibt Spotify nicht frei.</b><br>Spotify liefert an private Apps nur noch die Songs deiner eigenen Playlists. So holst du sie trotzdem rein:
         <ol><li>Playlist in Spotify öffnen</li><li>Alle Songs markieren (<b>Cmd + A</b>)</li><li>Rechtsklick → <b>Zu Playlist hinzufügen</b> → <b>Neue Playlist</b></li></ol>
-        Die Kopie erscheint danach hier unter „Meine Playlists“ (rechts bei Playlist einmal auf ↻ tippen) – mit allen Markierungen.
+        Die Kopie erscheint danach hier unter „Meine Playlists“ (oben bei „Neue Songs kommen in“ auf ↻ tippen) – mit allen Markierungen.
         <div class="row" style="margin-top:12px"><a class="btn pri sm" href="spotify:playlist:${esc(v.id)}">In Spotify-App öffnen</a>${v.url ? `<a class="btn sm" href="${esc(v.url)}" target="_blank" rel="noopener">Im Browser öffnen</a>` : ''}</div></div>`;
     } else {
       html += `<div class="empty">${esc(v.error.message)}</div>`;
@@ -706,7 +733,7 @@ function renderCollection(box){
     const addable = v.tracks.filter(t => !findMatch(t) && !plUris.has(t.uri)).length;
     if(rows.length){
       html += `<div class="row small" style="margin:10px 0 2px"><div><b>${rows.length}</b> Songs · <span style="color:var(--grn)">${have} auf dem PC</span> · <span style="color:var(--amb)">${maybe} unsicher</span> · ${miss} fehlen</div><div class="sp"></div>
-        <button class="btn sm pri" id="addMiss" ${addable && !v.loading ? '' : 'disabled'}>Alle fehlenden hinzufügen (${addable})</button></div>
+        <button class="btn sm pri" id="addMiss" ${(addable || !curPl) && !v.loading ? '' : 'disabled'}>Alle fehlenden zu Playlist hinzufügen (${addable})</button></div>
         <div class="sumbar"><div class="g" style="width:${have/rows.length*100}%"></div><div class="y" style="width:${maybe/rows.length*100}%"></div></div>`;
     }
     html += trackRowsHtml(v.tracks);
@@ -722,8 +749,9 @@ function renderCollection(box){
 function renderPlaylist(loading){
   const area = $('#plArea');
   if(!me){ area.innerHTML = '<div class="mut small">Nach der Spotify-Verbindung erscheinen hier deine Playlists.</div>'; return; }
-  const opts = playlists.map(p => `<option value="${esc(p.id)}" ${curPl && curPl.id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  let html = `<div class="row"><select class="inp" id="plSel"><option value="">– Playlist wählen –</option>${opts}</select><button class="btn sm" id="plNew">+ Neu</button><button class="btn sm icon ghost" id="plReload" title="Neu laden" style="width:32px;height:32px">↻</button></div>`;
+  renderTarget();
+  let html = curPl ? `<div class="row"><b style="font-size:15px">${esc(curPl.name)}</b><div class="sp"></div><button class="btn sm icon ghost" id="plReload" title="Neu laden" style="width:32px;height:32px">↻</button></div>`
+    : '<div class="mut small">Wähle links oben die Ziel-Playlist – hier siehst du dann, was davon schon auf dem PC ist.</div>';
   if(curPl){
     if(loading){ html += '<div class="empty small">Lade Playlist …</div>'; }
     else{
@@ -742,9 +770,7 @@ function renderPlaylist(loading){
     }
   }
   area.innerHTML = html;
-  $('#plSel').onchange = e => { const p = playlists.find(x => x.id === e.target.value); curPl = p ? {id:p.id, name:p.name} : null; LS.set('pl', curPl); plFilter = 'all'; loadPlaylistTracks(); renderSearchResults(); };
-  $('#plNew').onclick = createPlaylist;
-  $('#plReload').onclick = () => loadPlaylists();
+  const pr = $('#plReload'); if(pr) pr.onclick = () => loadPlaylistTracks();
   area.querySelectorAll('.tab').forEach(b => b.onclick = () => { plFilter = b.dataset.f; renderPlaylist(); });
   const cm = $('#copyMiss');
   if(cm) cm.onclick = async () => {
