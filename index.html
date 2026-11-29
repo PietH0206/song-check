@@ -142,7 +142,7 @@ a{color:var(--grn)}
 
 <script>
 /* ===================== Grundeinstellungen ===================== */
-const DEFAULT_CLIENT_ID = 'c5517ec81bfe42e791bed692f8b22d5b';
+const DEFAULT_CLIENT_ID = '90963822e6af4b97a97e864774b0af85';
 const SCOPES = 'playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public';
 const REDIRECT = location.origin + location.pathname;
 const AUDIO = /\.(mp3|m4a|mp4|aac|flac|wav|aiff?|ogg|opus|wma|alac)$/i;
@@ -154,7 +154,7 @@ const LS = {
   set(k, v){ try{ localStorage.setItem('sc_'+k, JSON.stringify(v)); }catch(e){} },
   del(k){ try{ localStorage.removeItem('sc_'+k); }catch(e){} }
 };
-const clientId = () => LS.get('clientId', DEFAULT_CLIENT_ID);
+const clientId = () => LS.get('clientId2', DEFAULT_CLIENT_ID);
 
 /* ===================== Zustand ===================== */
 let library = [];          // {p: Pfad, a: Interpret, t: Titel}
@@ -177,7 +177,7 @@ async function saveLib(){ try{ await dbSet('lib', library); }catch(e){ toast('Sp
 
 /* ===================== Abgleich-Logik ===================== */
 function norm(s){
-  return (s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
+  return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
     .replace(/ß/g,'ss').replace(/&/g,' and ').replace(/['’`´]/g,'')
     .replace(/[^a-z0-9]+/g,' ').trim();
 }
@@ -190,7 +190,6 @@ function baseTitle(t){
 }
 const STRONG = ['remix','rmx','live','acoustic','akustik','instrumental','extended','club','bootleg','mashup','rework','vip','dub','cover','unplugged','karaoke','slowed','sped','nightcore','techno','hardstyle','piano','orchestral','reprise','flip','refix'];
 function versionTags(t){ const w = new Set(norm(t).split(' ')); return STRONG.filter(x => w.has(x)).sort().join(','); }
-function splitArtists(a){ return (a||'').split(/\s*(?:,|;|\/|&|\+|\sx\s|\svs\.?\s|\sfeat\.?\s|\sft\.?\s|\sfeaturing\s|\sund\s|\sand\s|\swith\s)\s*/i).map(norm).filter(x => x.length > 1); }
 function bigrams(s){ const m = new Map(); s = s.replace(/ /g,''); for(let i=0;i<s.length-1;i++){ const g = s.slice(i,i+2); m.set(g,(m.get(g)||0)+1); } return m; }
 function dice(a, b){
   if(a === b) return 1; if(a.length < 2 || b.length < 2) return 0;
@@ -267,7 +266,7 @@ function decodeId3Text(b){
   else if(enc === 2) label = 'utf-16be';
   else if(enc === 3) label = 'utf-8';
   let s; try{ s = new TextDecoder(label).decode(d); }catch(e){ s = new TextDecoder('utf-8').decode(d); }
-  return s.replace(/﻿/g,'').replace(/\0+$/,'').replace(/\0+/g, ', ').trim();
+  return s.replace(/\uFEFF/g,'').replace(/\0+$/,'').replace(/\0+/g, ', ').trim();
 }
 function parseId3(b, ver, flags){
   const out = {}; let i = 0;
@@ -628,7 +627,7 @@ function openSettings(){
   ).then(ok => {
     if(ok){
       const cid = $('#sCid').value.trim();
-      if(cid && cid !== clientId()){ LS.set('clientId', cid); logout(); toast('Client-ID gespeichert – bitte neu verbinden'); }
+      if(cid && cid !== clientId()){ LS.set('clientId2', cid); logout(); toast('Client-ID gespeichert – bitte neu verbinden'); }
       LS.set('askHave', $('#sAsk').checked);
     }
   });
